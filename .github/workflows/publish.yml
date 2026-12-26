@@ -1,0 +1,51 @@
+# Publishes what waits on the branch "next": one APK and its update.json.
+# Runs only when someone with access to this repository presses "Run workflow".
+name: Publish the waiting version
+on: workflow_dispatch
+permissions:
+  contents: write
+concurrency: publish
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the waiting version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone -q --depth 1 --branch next "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" next
+      - name: Check it
+        working-directory: next
+        env:
+          SIGNER: 1225d6804daa058477947cc11a3527ac3bb8aefa113111d48e6bd58d413e8d75
+        run: |
+          set -euo pipefail
+          version=$(jq -er .version update.json)
+          file=$(jq -er .file update.json)
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "::error::The version is not a version number"; exit 1; }
+          [[ "$file" == "Kimonn-$version.apk" && -f "$file" ]] || { echo "::error::The app file is missing or has another name"; exit 1; }
+          [[ "$(stat -c %s "$file")" == "$(jq -er .size update.json)" ]] || { echo "::error::The size is different"; exit 1; }
+          [[ "$(sha256sum "$file" | cut -d' ' -f1)" == "$(jq -er .sha256 update.json)" ]] || { echo "::error::The file is not the one update.json describes"; exit 1; }
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$file" > certs.txt
+          grep -qi "$SIGNER" certs.txt || { echo "::error::Not signed with Kimonn's key"; exit 1; }
+          "$tools/aapt2" dump badging "$file" > badging.txt
+          grep -q "name='app.kimonn.reader' versionCode='$(jq -er .code update.json)' versionName='$version'" badging.txt || { echo "::error::The app inside is another version"; exit 1; }
+          jq -r .notes update.json > notes.txt
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "FILE=$file" >> "$GITHUB_ENV"
+      - name: Publish it
+        working-directory: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # As a draft first, so that no phone sees a release without its files. A version that is out already is never replaced.
+          if [[ "$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            # Left over from an attempt that broke off.
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "v$VERSION" "$FILE" update.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kimonn $VERSION" --notes-file notes.txt --draft
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          { echo "## Kimonn $VERSION is out"; echo; cat notes.txt; } >> "$GITHUB_STEP_SUMMARY"
