@@ -18,7 +18,7 @@ jobs:
       - name: Check it
         working-directory: next
         env:
-          SIGNER: 1225d6804daa058477947cc11a3527ac3bb8aefa113111d48e6bd58d413e8d75
+          SIGNER: 9255d7acaf14768bbddf885aba3b0b13ded7bf7487405db4e0e011b29eb6d002
         run: |
           set -euo pipefail
           version=$(jq -er .version update.json)
@@ -31,7 +31,7 @@ jobs:
           "$tools/apksigner" verify --print-certs "$file" > certs.txt
           grep -qi "$SIGNER" certs.txt || { echo "::error::Not signed with Kimonn's key"; exit 1; }
           "$tools/aapt2" dump badging "$file" > badging.txt
-          grep -q "name='app.kimonn.reader' versionCode='$(jq -er .code update.json)' versionName='$version'" badging.txt || { echo "::error::The app inside is another version"; exit 1; }
+          grep -q "name='com.kimonn.reader' versionCode='$(jq -er .code update.json)' versionName='$version'" badging.txt || { echo "::error::The app inside is another version"; exit 1; }
           jq -r .notes update.json > notes.txt
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "FILE=$file" >> "$GITHUB_ENV"
