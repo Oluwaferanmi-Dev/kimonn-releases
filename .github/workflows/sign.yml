@@ -1,0 +1,61 @@
+# Signs the app file that waits on the branch "unsigned" with the owner's key, and puts the result on "next".
+# Runs only when someone with access to this repository presses "Run workflow". It publishes nothing.
+name: Sign the waiting version
+on: workflow_dispatch
+permissions:
+  contents: write
+concurrency: publish
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the unsigned file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: git clone -q --depth 1 --branch unsigned "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" unsigned
+      - name: Sign it
+        env:
+          SIGNER: 9255d7acaf14768bbddf885aba3b0b13ded7bf7487405db4e0e011b29eb6d002
+          KEY_TEXT: ${{ secrets.KIMONN_KEY }}
+          KEY_PASS: ${{ secrets.KIMONN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$KEY_TEXT" && -n "$KEY_PASS" ]] || { echo "::error::Add the secrets KIMONN_KEY and KIMONN_KEY_PASSWORD first."; exit 1; }
+          safe=$(mktemp -d); trap 'rm -rf "$safe"' EXIT
+          printf '%s' "$KEY_TEXT" | tr -d ' \r\n' | base64 -d > "$safe/key.p12" || { echo "::error::KIMONN_KEY isn't the whole text of the key file."; exit 1; }
+          # Spaces or line breaks around a pasted password don't belong to it.
+          export KEY_PASS=$(printf '%s' "$KEY_PASS" | tr -d ' \r\n')
+          keytool -exportcert -keystore "$safe/key.p12" -storetype PKCS12 -alias kimonn -storepass:env KEY_PASS -file "$safe/cert" > /dev/null 2>&1 || { echo "::error::The password doesn't open the key."; exit 1; }
+          [[ "$(sha256sum < "$safe/cert" | cut -d' ' -f1)" == "$SIGNER" ]] || { echo "::error::This is another key than the one whose fingerprint was given."; exit 1; }
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/aapt2" dump badging unsigned/app.apk > "$safe/badging"
+          [[ "$(head -1 "$safe/badging")" =~ ^package:\ name=\'com\.kimonn\.reader\'\ versionCode=\'([0-9]+)\'\ versionName=\'([0-9.]+)\' ]] || { echo "::error::The waiting file isn't Kimonn."; exit 1; }
+          code=${BASH_REMATCH[1]}; version=${BASH_REMATCH[2]}
+          mkdir out; chmod 755 out; file="Kimonn-$version.apk"
+          "$tools/apksigner" sign --ks "$safe/key.p12" --ks-type PKCS12 --ks-key-alias kimonn --ks-pass env:KEY_PASS --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out "out/$file" unsigned/app.apk
+          rm -f "out/$file.idsig"
+          "$tools/apksigner" verify --print-certs "out/$file" > "$safe/certs"
+          grep -qi "$SIGNER" "$safe/certs" || { echo "::error::Signed with another key."; exit 1; }
+          "$tools/zipalign" -c -P 16 4 "out/$file"
+          jq -n --argjson code "$code" --arg version "$version" --rawfile notes unsigned/notes.txt --arg file "$file" --argjson size "$(stat -c %s "out/$file")" --arg sha256 "$(sha256sum "out/$file" | cut -d' ' -f1)" \
+            '{code: $code, version: $version, notes: ($notes | sub("\\s+$"; "")), file: $file, size: $size, sha256: $sha256}' > out/update.json
+          chmod 644 out/*
+          { echo "## Kimonn $version is signed"; echo; echo "Download it below, under Artifacts, and try it. It isn't published."; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Kimonn
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Put it where publishing takes it from
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q -b next
+          git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Waiting to be published"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" next
