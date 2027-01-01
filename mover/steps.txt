@@ -1,0 +1,10 @@
+
+---
+
+Coming from the old Kimonn (1.10.0 or older)? Bring your downloaded novels and books along:
+1. Install the new Kimonn (the file Kimonn-, a number and .apk) from the list below. It sits next to the old one, and the Update button in the old app can't install it.
+2. Download Kimonn-Mover.apk from the same list. Don't open it from your phone: in the OLD Kimonn, go to Extensions, +, Install from a file, and choose it.
+3. In the old Kimonn, open Browse, Kimonn Mover, and tap the one entry. Wait for "Done".
+4. In the NEW Kimonn, go to Settings, Downloads, Bring in from old Kimonn, and choose the "Kimonn move" file in your Downloads.
+
+Downloaded comics move with Copy downloads to a folder in the old app and Bring in downloads in the new one. Delete the old Kimonn only when everything is there.

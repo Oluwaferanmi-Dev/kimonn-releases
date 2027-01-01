@@ -15,10 +15,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git clone -q --depth 1 --branch next "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" next
+          # The extension that brings novels and books out of the old app, and how to use it.
+          git clone -q --depth 1 --branch main "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" main
       - name: Check it
         working-directory: next
         env:
           SIGNER: 9255d7acaf14768bbddf885aba3b0b13ded7bf7487405db4e0e011b29eb6d002
+          MOVER: c9cedafcd6d94a8a96f36abef4d8ce3782b4b17d7eb401ccc7e3bb0710ffc4e5
         run: |
           set -euo pipefail
           version=$(jq -er .version update.json)
@@ -32,7 +35,9 @@ jobs:
           grep -qi "$SIGNER" certs.txt || { echo "::error::Not signed with Kimonn's key"; exit 1; }
           "$tools/aapt2" dump badging "$file" > badging.txt
           grep -q "name='com.kimonn.reader' versionCode='$(jq -er .code update.json)' versionName='$version'" badging.txt || { echo "::error::The app inside is another version"; exit 1; }
+          [[ "$(sha256sum ../main/mover/Kimonn-Mover.apk | cut -d' ' -f1)" == "$MOVER" ]] || { echo "::error::Kimonn Mover is another file than the one that was tested"; exit 1; }
           jq -r .notes update.json > notes.txt
+          cat ../main/mover/steps.txt >> notes.txt
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "FILE=$file" >> "$GITHUB_ENV"
       - name: Publish it
@@ -46,6 +51,6 @@ jobs:
             # Left over from an attempt that broke off.
             gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
           fi
-          gh release create "v$VERSION" "$FILE" update.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kimonn $VERSION" --notes-file notes.txt --draft
+          gh release create "v$VERSION" "$FILE" update.json ../main/mover/Kimonn-Mover.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kimonn $VERSION" --notes-file notes.txt --draft
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           { echo "## Kimonn $VERSION is out"; echo; cat notes.txt; } >> "$GITHUB_STEP_SUMMARY"
